@@ -36,7 +36,7 @@ app/
 ├─ config.py        # 环境变量配置
 ├─ security.py      # 内部凭证与管理员身份校验
 ├─ discovery.py     # Nacos 注册、心跳和注销
-└─ ops_inspection/  # 巡检 MCP 客户端、报告生成、状态降级与最近报告
+└─ ops_inspection/  # 巡检 MCP 客户端、报告生成、状态降级、定时任务与摘要缓存
 .env.example        # 非敏感配置示例
 requirements.txt   # 主要直接依赖
 requirements.lock  # 完整锁定依赖
@@ -211,6 +211,28 @@ Python 使用 `GET /latest` 对应的内部路径 `/api/agent/inspections/latest
 报告包含 `SUCCESS`、`PARTIAL`、`FAILED` 三种执行状态，以及 `NONE`、`INFO`、`WARNING`、`CRITICAL` 风险级别。每个数据源独立返回成功或失败，单项失败不会拖垮整份报告。风险等级由固定规则决定，模型不参与计算。
 
 最近报告保存到 Redis，默认保留 24 小时，Redis 不可用时使用当前进程内兜底。实际管理员巡检和普通会员拒绝访问已验证；Java 集成契约测试为 `AgentInspectionClientIntegrationTest`。
+
+### 主动巡检与摘要
+
+`InspectionScheduler` 默认每 3600 秒执行一次，首次延迟 300 秒，支持以下环境变量：
+
+- `INSPECTION_SCHEDULE_ENABLED`：启停定时巡检。
+- `INSPECTION_SCHEDULE_INITIAL_DELAY_SECONDS`：首次延迟秒数。
+- `INSPECTION_SCHEDULE_INTERVAL_SECONDS`：执行间隔秒数。
+- `INSPECTION_ADMIN_ID`：执行巡检的管理员 ID。
+- `INSPECTION_SUMMARY_ENABLED`：是否允许模型生成摘要。
+
+定时任务只执行确定性 MCP 查询，不调用模型。手动执行和定时执行通过同一个管理员锁串行，避免互相覆盖正在生成的报告。
+
+管理员手动执行或打开最近报告时，`InspectionSummaryService` 才生成一次摘要并缓存到报告。摘要只允许使用报告中已有的数字和结论：
+
+- 不允许编造报告外数字。
+- 有风险时不允许声称“全部正常”。
+- 不允许声称已经补货、重建或审核通过。
+- 模型、额度或网络异常时使用固定模板。
+- 已缓存摘要不会重复调用模型。
+
+短周期临时实例已验证调度能持续执行，真实 `qwen4-max` 摘要及连续读取缓存也已验证。
 
 ## 当前边界
 

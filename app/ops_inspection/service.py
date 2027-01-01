@@ -1,12 +1,14 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
 from app.config import Settings, get_settings
 from app.ops_inspection.mcp import McpInspectionClient
 from app.ops_inspection.models import Finding, InspectionReport, SourceReport
 from app.ops_inspection.store import get_report_store
+from app.ops_inspection.summary import InspectionSummaryService
 
 logger = logging.getLogger("smart_product_python.inspection")
 SEVERITY_ORDER = {"INFO": 1, "WARNING": 2, "CRITICAL": 3}
@@ -17,33 +19,48 @@ class InspectionService:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.store = get_report_store()
+        self.summary_service = InspectionSummaryService(settings, self.store)
+        self.locks: dict[int, asyncio.Lock] = {}
 
-    async def run(self, admin_id: int) -> InspectionReport:
-        client = McpInspectionClient(self.settings, admin_id)
-        sources = await asyncio.gather(
-            self.inspect_source("inventory", client, "inventoryRisks", {"days": 7, "limit": 5}),
-            self.inspect_source("afterSale", client, "afterSaleBacklog", {"staleHours": 24, "limit": 5}),
-            self.inspect_source("search", client, "searchConsistency", {}),
-        )
-        succeeded = sum(source.status == "SUCCESS" for source in sources)
-        status = "SUCCESS" if succeeded == len(sources) else "PARTIAL" if succeeded else "FAILED"
-        highest = max(
-            (finding.severity for source in sources for finding in source.findings),
-            key=SEVERITY_ORDER.get,
-            default=None,
-        )
-        report = InspectionReport(
-            status=status,
-            riskLevel=highest or "NONE",
-            generatedAt=datetime.now(timezone.utc).isoformat(),
-            requestedBy=admin_id,
-            sources=sources,
-        )
-        await self.store.save(report)
-        return report
+    def lock_for(self, admin_id: int) -> asyncio.Lock:
+        if admin_id not in self.locks:
+            self.locks[admin_id] = asyncio.Lock()
+        return self.locks[admin_id]
+
+    async def run(self, admin_id: int, include_summary: bool = False) -> InspectionReport:
+        async with self.lock_for(admin_id):
+            client = McpInspectionClient(self.settings, admin_id)
+            sources = await asyncio.gather(
+                self.inspect_source("inventory", client, "inventoryRisks", {"days": 7, "limit": 5}),
+                self.inspect_source("afterSale", client, "afterSaleBacklog", {"staleHours": 24, "limit": 5}),
+                self.inspect_source("search", client, "searchConsistency", {}),
+            )
+            succeeded = sum(source.status == "SUCCESS" for source in sources)
+            status = "SUCCESS" if succeeded == len(sources) else "PARTIAL" if succeeded else "FAILED"
+            highest = max(
+                (finding.severity for source in sources for finding in source.findings),
+                key=SEVERITY_ORDER.get,
+                default=None,
+            )
+            report = InspectionReport(
+                status=status,
+                riskLevel=highest or "NONE",
+                generatedAt=datetime.now(timezone.utc).isoformat(),
+                requestedBy=admin_id,
+                sources=sources,
+            )
+            await self.store.save(report)
+            if include_summary:
+                await self.summary_service.summarize(report)
+            return report
 
     async def latest(self, admin_id: int) -> InspectionReport | None:
-        return await self.store.latest(admin_id)
+        async with self.lock_for(admin_id):
+            report = await self.store.latest(admin_id)
+            if report is None:
+                return None
+            await self.summary_service.summarize(report)
+            return report
 
     async def inspect_source(
         self,
@@ -126,5 +143,6 @@ class InspectionService:
         )]
 
 
+@lru_cache
 def get_inspection_service() -> InspectionService:
     return InspectionService(get_settings())

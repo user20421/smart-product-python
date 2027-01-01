@@ -24,4 +24,5 @@ class InspectionReport(BaseModel):
     riskLevel: Literal["NONE", "INFO", "WARNING", "CRITICAL"]
     generatedAt: str
     requestedBy: int
+    summary: str | None = None
     sources: list[SourceReport]

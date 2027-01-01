@@ -13,7 +13,7 @@ async def run_inspection(
 ):
     verify_internal_token(x_internal_token)
     admin_id = require_admin_id(x_admin_id)
-    report = await get_inspection_service().run(admin_id)
+    report = await get_inspection_service().run(admin_id, include_summary=True)
     return report.model_dump(mode="json")
 
 

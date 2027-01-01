@@ -56,17 +56,8 @@ class AgentGraph:
         return graph.compile()
 
     def _model(self) -> ChatOpenAI:
-        if not self.settings.aliyun_api_key:
-            raise AgentInvocationError("模型访问密钥未配置，服务暂时无法调用模型")
         if self._chat_model is None:
-            self._chat_model = ChatOpenAI(
-                model=self.settings.openai_model,
-                api_key=self.settings.aliyun_api_key,
-                base_url=self.settings.openai_base_url,
-                temperature=0.7,
-                max_tokens=800,
-                extra_body={"enable_thinking": False},
-            )
+            self._chat_model = build_chat_model(self.settings)
         return self._chat_model
 
     def _call_model(self, state: AgentState) -> AgentState:
@@ -104,6 +95,19 @@ class AgentGraph:
         if not isinstance(answer, str):
             answer = json.dumps(answer, ensure_ascii=False)
         return {"answer": answer, "payload": {"answer": answer}}
+
+
+def build_chat_model(settings: Settings) -> ChatOpenAI:
+    if not settings.aliyun_api_key:
+        raise AgentInvocationError("模型访问密钥未配置，服务暂时无法调用模型")
+    return ChatOpenAI(
+        model=settings.openai_model,
+        api_key=settings.aliyun_api_key,
+        base_url=settings.openai_base_url,
+        temperature=0.7,
+        max_tokens=800,
+        extra_body={"enable_thinking": False},
+    )
 
 
 @lru_cache

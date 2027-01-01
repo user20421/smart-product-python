@@ -11,6 +11,8 @@ from app.agent import AgentInvocationError, get_agent_graph
 from app.config import get_settings
 from app.discovery import NacosDiscovery
 from app.ops_inspection.api import router as inspection_router
+from app.ops_inspection.scheduler import InspectionScheduler
+from app.ops_inspection.service import get_inspection_service
 from app.security import verify_internal_token
 
 logging.basicConfig(level=logging.INFO)
@@ -19,14 +21,17 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("smart_product_python")
 settings = get_settings()
 discovery = NacosDiscovery(settings)
+inspection_scheduler = InspectionScheduler(settings, get_inspection_service())
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     discovery.start()
+    inspection_scheduler.start()
     try:
         yield
     finally:
+        await inspection_scheduler.stop()
         discovery.stop()
 
 
