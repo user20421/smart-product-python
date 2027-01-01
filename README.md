@@ -8,6 +8,7 @@ Smart Product System 的独立 Python 智能体服务基础项目，使用 FastA
 - Nacos 启动注册、定时心跳、失败重试和关闭注销。
 - 单节点 `StateGraph`，支持普通模型问答和结构化商品意图输出。
 - Java `ai-service` 通过 `agent-service` 服务名调用 Python。
+- Python 官方 MCP 客户端通过 SSE 发现并调用 Java `agentEcho` Tool。
 - 模型异常、额度耗尽和限流的明确 HTTP 降级响应。
 
 默认监听 `127.0.0.1:8090`，Nacos 服务名为 `agent-service`。
@@ -16,6 +17,7 @@ Smart Product System 的独立 Python 智能体服务基础项目，使用 FastA
 
 - Python `3.12`
 - FastAPI `0.170.9`
+- MCP Python SDK `2.4.1`
 - Uvicorn `0.58.0`
 - LangChain `1.7.1`
 - LangGraph `1.3.6`
@@ -36,6 +38,8 @@ app/
 requirements.txt   # 主要直接依赖
 requirements.lock  # 完整锁定依赖
 environment.yml    # Conda 环境
+scripts/
+└─ mcp_echo_client.py  # Python 调用 Java MCP Tool 的 SSE 客户端
 ```
 
 ## 创建环境
@@ -146,6 +150,34 @@ AGENT_SMOKE_ENABLED=true ./mvnw -pl ai-service -am \
 ```
 
 测试通过 Nacos 发现 `agent-service`，检查 `/health` 和 `/echo`。未设置 `AGENT_SMOKE_ENABLED=true` 时，该外部依赖测试自动跳过，不影响日常 Maven 构建。
+
+## Java MCP Tool 调用实验
+
+先在 `../smart-product-system` 构建并启动带 MCP 的 Java AI 服务：
+
+```bash
+./mvnw -pl ai-service -am -DskipTests package
+MCP_SERVER_ENABLED=true java -jar ai-service/target/ai-service-0.0.1-SNAPSHOT.jar
+```
+
+然后在本目录运行：
+
+```bash
+conda run -n smart-product-python python scripts/mcp_echo_client.py
+```
+
+客户端连接 `http://127.0.0.1:8088/mcp/sse`，执行 `list_tools`，再调用 `agentEcho`。预期返回：
+
+```json
+{
+  "echo": "hello-from-python",
+  "source": "java-mcp"
+}
+```
+
+`JAVA_MCP_SSE_URL` 可覆盖服务地址，`MCP_ECHO_MESSAGE` 可修改测试消息。新版 Python SDK 使用 `result.structured_content` 读取结构化返回值。
+
+MCP Server 默认关闭，仅在实验启动时通过 `MCP_SERVER_ENABLED=true` 开启。当前端点只用于回环地址实验，生产启用需要鉴权和访问保护。
 
 ## 当前边界
 
