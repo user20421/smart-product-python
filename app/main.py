@@ -10,6 +10,7 @@ from app import __version__
 from app.agent import AgentInvocationError, get_agent_graph
 from app.config import get_settings
 from app.discovery import NacosDiscovery
+from app.ops_inspection.action_api import router as inspection_action_router
 from app.ops_inspection.api import router as inspection_router
 from app.ops_inspection.scheduler import InspectionScheduler
 from app.ops_inspection.service import get_inspection_service
@@ -41,6 +42,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(inspection_router)
+app.include_router(inspection_action_router)
 
 
 class MessageRequest(BaseModel):

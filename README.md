@@ -1,6 +1,6 @@
 # Smart Product Python Agent
 
-Smart Product System 的独立 Python 智能体服务基础项目，使用 FastAPI、LangChain、LangGraph 和 Nacos。当前只验证服务发现、Java 调用和百炼模型访问，不承载实际交易或会员 AI 业务。
+Smart Product System 的独立 Python 智能体服务，使用 FastAPI、LangChain、LangGraph 和 Nacos。当前承载运营巡检、摘要缓存和受控索引动作，不接入实际交易或会员 AI 业务。
 
 ## 当前能力
 
@@ -10,6 +10,7 @@ Smart Product System 的独立 Python 智能体服务基础项目，使用 FastA
 - Java `ai-service` 通过 `agent-service` 服务名调用 Python。
 - Python 官方 MCP 客户端通过 SSE 发现并调用 Java `agentEcho` Tool。
 - `ops-inspection` 支持库存、售后和搜索只读巡检，以及最近报告与部分失败降级。
+- 索引重建支持预览、确认、取消、执行后复检和 Redis 原子状态流转。
 - 模型异常、额度耗尽和限流的明确 HTTP 降级响应。
 
 默认监听 `127.0.0.1:8090`，Nacos 服务名为 `agent-service`。
@@ -180,7 +181,7 @@ conda run -n smart-product-python python scripts/mcp_echo_client.py
 
 `JAVA_MCP_SSE_URL` 可覆盖服务地址，`MCP_ECHO_MESSAGE` 可修改测试消息。新版 Python SDK 使用 `result.structured_content` 读取结构化返回值。
 
-MCP Server 默认关闭，仅在实验启动时通过 `MCP_SERVER_ENABLED=true` 开启。当前端点只用于回环地址实验，生产启用需要鉴权和访问保护。
+MCP Server 默认关闭，仅在巡检或实验启动时通过 `MCP_SERVER_ENABLED=true` 开启。端点由 Java `McpSecurityFilter` 校验内部服务凭证，生产环境应限制为内网访问并替换默认凭证。
 
 ## 运营巡检助手 MVP
 
@@ -234,9 +235,22 @@ Python 使用 `GET /latest` 对应的内部路径 `/api/agent/inspections/latest
 
 短周期临时实例已验证调度能持续执行，真实 `qwen4-max` 摘要及连续读取缓存也已验证。
 
+### 索引重建动作
+
+`app/ops_inspection/action_*.py` 与 `actions.py` 实现索引重建的预览、确认、取消和复检。内部接口位于 `/api/agent/inspections/actions`，Java 管理入口位于 `/api/admin/inspections/actions`：
+
+- `POST /reindex/prepare`：读取一致性，只在 ES 有差异且 Outbox 已追平时创建 `PENDING`，预览 5 分钟内可确认。
+- `POST /{actionId}/confirm`：再次检查一致性，通过 Redis Lua CAS 将 `PENDING` 原子转为 `EXECUTING`，同一操作只调用一次 `reindexProducts`。
+- `POST /{actionId}/cancel`：只允许取消 `PENDING`，不调用重建。
+- `GET /{actionId}`：读取操作；`UNKNOWN` 时只读查询一致性并更新结果，不重放重建。每次复检同时更新 MySQL、ES、差值和 Outbox 数据，前端可看到最新进度。
+
+重建后 MySQL 与 ES 一致且 Outbox 为零时进入 `SUCCEEDED`；仍有差异或积压时保持 `UNKNOWN`。工具调用异常也先对账，不直接报告失败或成功。执行前检查失败则进入 `FAILED` 且不会调用重建。终态和未知记录保留 1 小时，同一管理员已有未完结操作时不会创建第二个预览。Redis 不可用时明确拒绝写操作，不使用内存状态兜底。
+
+全量重建会生成与商品数量相同的事件，消费期间 `UNKNOWN` 属于正常状态。验收应覆盖预览取消、重复确认、未知结果复检、权限拒绝及最终 MySQL/ES/Outbox 对账，不额外调用模型。
+
 ## 当前边界
 
 - 不接现有会员聊天、购物车、订单或支付流程。
 - 不执行真实交易，不做模型压力测试。
 - 不安装向量数据库、RAG 工具或 LangSmith 集成。
-- 后续再在此基础上增加 LangGraph 节点、状态模型和受控业务调用。
+- 补货等其他写操作后续按阶段单独设计和验证，当前只开放索引重建。
