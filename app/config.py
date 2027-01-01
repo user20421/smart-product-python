@@ -31,12 +31,19 @@ class Settings(BaseSettings):
     redis_password: str = "Redis@123456"
     redis_database: int = 0
     java_mcp_sse_url: str = "http://127.0.0.1:8088/mcp/sse"
+    java_service_url: str = "http://127.0.0.1:8088"
+    mcp_tool_timeout_seconds: float = 20.0
+    mcp_reindex_timeout_seconds: float = 120.0
     inspection_report_ttl_seconds: int = 86400
     inspection_schedule_enabled: bool = True
     inspection_schedule_initial_delay_seconds: float = 300.0
     inspection_schedule_interval_seconds: float = 3600.0
     inspection_admin_id: int = 1
     inspection_summary_enabled: bool = True
+    inspection_action_preview_seconds: int = 300
+    inspection_action_result_ttl_seconds: int = 3600
+    inspection_action_execution_timeout_seconds: int = 120
+    inspection_action_redis_timeout_seconds: float = 2.0
 
     aliyun_api_key: str = ""
     openai_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"

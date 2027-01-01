@@ -122,7 +122,8 @@ class InspectionService:
     def search_findings(self, payload: dict[str, Any]) -> list[Finding]:
         difference = payload.get("difference", 0)
         pending = payload.get("outboxPendingCount", 0)
-        if difference == 0 and pending == 0:
+        sample_mismatches = payload.get("sampleMismatchCount", 0)
+        if difference == 0 and pending == 0 and sample_mismatches == 0:
             return []
         if pending > 0:
             return [Finding(
@@ -133,11 +134,16 @@ class InspectionService:
                 evidence=payload,
                 recommendation="先等待 Outbox 和消费队列追平，再判断是否需要重建索引。",
             )]
+        details = []
+        if difference != 0:
+            details.append(f"文档数相差 {abs(difference)} 条")
+        if sample_mismatches > 0:
+            details.append(f"抽样发现 {sample_mismatches} 项内容或版本不一致")
         return [Finding(
             id="search:inconsistent",
             type="SEARCH_INCONSISTENT",
             severity="WARNING",
-            title=f"MySQL 与 ES 商品文档数相差 {abs(difference)} 条",
+            title="MySQL 与 ES " + "，".join(details),
             evidence=payload,
             recommendation="确认同步状态后，再决定是否执行全量索引重建。",
         )]

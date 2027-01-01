@@ -10,5 +10,8 @@ class InspectionAction(BaseModel):
     status: Literal["NO_ACTION", "PENDING", "EXECUTING", "SUCCEEDED", "FAILED", "UNKNOWN", "CANCELLED", "EXPIRED"]
     message: str
     preview: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] = Field(default_factory=dict)
     createdAt: str
     expiresAt: str
+    startedAt: str = ""
+    attempted: bool = False

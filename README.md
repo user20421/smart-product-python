@@ -183,7 +183,7 @@ conda run -n smart-product-python python scripts/mcp_echo_client.py
 
 MCP Server 默认关闭，仅在巡检或实验启动时通过 `MCP_SERVER_ENABLED=true` 开启。端点由 Java `McpSecurityFilter` 校验内部服务凭证，生产环境应限制为内网访问并替换默认凭证。
 
-## 运营巡检助手 MVP
+## 运营巡检助手
 
 当前只读版本包含三类真实业务检查：
 
@@ -237,20 +237,25 @@ Python 使用 `GET /latest` 对应的内部路径 `/api/agent/inspections/latest
 
 ### 索引重建动作
 
-`app/ops_inspection/action_*.py` 与 `actions.py` 实现索引重建的预览、确认、取消和复检。内部接口位于 `/api/agent/inspections/actions`，Java 管理入口位于 `/api/admin/inspections/actions`：
+`action_models.py`、`action_store.py`、`actions.py`、`action_api.py` 和 `audit.py` 实现索引重建的预览、确认、取消、恢复、复检和持久化审计。内部接口位于 `/api/agent/inspections/actions`，Java 管理入口位于 `/api/admin/inspections/actions`：
 
-- `POST /reindex/prepare`：读取一致性，只在 ES 有差异且 Outbox 已追平时创建 `PENDING`，预览 5 分钟内可确认。
-- `POST /{actionId}/confirm`：再次检查一致性，通过 Redis Lua CAS 将 `PENDING` 原子转为 `EXECUTING`，同一操作只调用一次 `reindexProducts`。
-- `POST /{actionId}/cancel`：只允许取消 `PENDING`，不调用重建。
-- `GET /{actionId}`：读取操作；`UNKNOWN` 时只读查询一致性并更新结果，不重放重建。每次复检同时更新 MySQL、ES、差值和 Outbox 数据，前端可看到最新进度。
+- `GET /current`：恢复当前管理员未完结操作，不创建新预览。
+- `POST /reindex/prepare`：检查数量、Outbox 和最近 5 个上架商品的名称、编号、状态与更新时间。只有存在差异且事件追平时才创建 `PENDING`，预览 5 分钟内可确认。
+- `POST /{actionId}/confirm`：再次检查，通过 Redis Lua CAS 将 `PENDING` 原子转为 `EXECUTING`，记录开始时间、是否已发起执行和工具结果。同一操作只调用一次 `reindexProducts`，实际执行前必须成功写入审计。
+- `POST /{actionId}/cancel`：取消 `PENDING` 不执行重建；关闭 `UNKNOWN` 只结束当前操作，不重放，之后可重新预览。
+- `GET /{actionId}`：只读复检并更新数量、抽样结果、Outbox 和工具结果。`EXECUTING` 超过 120 秒会按中断处理，区分尚未执行与结果未知，不自动重放。
 
-重建后 MySQL 与 ES 一致且 Outbox 为零时进入 `SUCCEEDED`；仍有差异或积压时保持 `UNKNOWN`。工具调用异常也先对账，不直接报告失败或成功。执行前检查失败则进入 `FAILED` 且不会调用重建。终态和未知记录保留 1 小时，同一管理员已有未完结操作时不会创建第二个预览。Redis 不可用时明确拒绝写操作，不使用内存状态兜底。
+MySQL 与 ES 数量一致、抽样无异常且 Outbox 为零时进入 `SUCCEEDED`；否则保持 `UNKNOWN` 或明确失败。Python 启动时扫描过期 `EXECUTING` 并执行同样的只读恢复。终态和未知状态在 Redis 保留 1 小时，操作审计通过 Java 内部接口追加到商品库 `product_maintenance_audit`，包含管理员、预览、工具结果、是否已发起执行和每次状态变化时间。
 
-全量重建会生成与商品数量相同的事件，消费期间 `UNKNOWN` 属于正常状态。验收应覆盖预览取消、重复确认、未知结果复检、权限拒绝及最终 MySQL/ES/Outbox 对账，不额外调用模型。
+动作 Redis 使用单次尝试、1 秒连接/读取超时和 2 秒总体超时，故障时返回 503，不使用内存状态兜底。一次确认内的预检、重建和首次复检复用同一个 MCP 会话，普通工具与重建分别配置超时。MCP 错误转换为明确的降级响应，缺失时间字段使用空字符串满足输出 Schema。
+
+已验证 8 个确定性恢复场景，以及同数量内容异常、Python 进程重启、Redis 停止与恢复、完整重建和审计时间线。完整重建生成 12030 条事件，实测 184.5 秒完成，MySQL/ES 均为 10826、Outbox 为 0。
+
+动作超时可通过 `INSPECTION_ACTION_PREVIEW_SECONDS`、`INSPECTION_ACTION_RESULT_TTL_SECONDS`、`INSPECTION_ACTION_EXECUTION_TIMEOUT_SECONDS` 和 `INSPECTION_ACTION_REDIS_TIMEOUT_SECONDS` 调整。`JAVA_SERVICE_URL` 配置审计内部接口，`MCP_TOOL_TIMEOUT_SECONDS` 与 `MCP_REINDEX_TIMEOUT_SECONDS` 分别控制工具超时。
 
 ## 当前边界
 
 - 不接现有会员聊天、购物车、订单或支付流程。
 - 不执行真实交易，不做模型压力测试。
 - 不安装向量数据库、RAG 工具或 LangSmith 集成。
-- 补货等其他写操作后续按阶段单独设计和验证，当前只开放索引重建。
+- 当前只开放索引重建，其他写操作仍通过传统业务页面处理。

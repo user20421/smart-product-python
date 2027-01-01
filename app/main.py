@@ -11,6 +11,7 @@ from app.agent import AgentInvocationError, get_agent_graph
 from app.config import get_settings
 from app.discovery import NacosDiscovery
 from app.ops_inspection.action_api import router as inspection_action_router
+from app.ops_inspection.actions import get_action_service
 from app.ops_inspection.api import router as inspection_router
 from app.ops_inspection.scheduler import InspectionScheduler
 from app.ops_inspection.service import get_inspection_service
@@ -23,11 +24,16 @@ logger = logging.getLogger("smart_product_python")
 settings = get_settings()
 discovery = NacosDiscovery(settings)
 inspection_scheduler = InspectionScheduler(settings, get_inspection_service())
+inspection_action_service = get_action_service()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     discovery.start()
+    try:
+        await inspection_action_service.recover_interrupted()
+    except Exception as error:
+        logger.warning("Inspection action recovery is unavailable: %s", type(error).__name__)
     inspection_scheduler.start()
     try:
         yield

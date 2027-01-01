@@ -41,6 +41,17 @@ async def cancel_action(
     return action.model_dump(mode="json", exclude={"adminId"})
 
 
+@router.get("/current")
+async def current_action(
+    x_internal_token: str = Header(default=""),
+    x_admin_id: int | None = Header(default=None),
+):
+    verify_internal_token(x_internal_token)
+    admin_id = require_admin_id(x_admin_id)
+    action = await get_action_service().current(admin_id)
+    return action.model_dump(mode="json", exclude={"adminId"}) if action else None
+
+
 @router.get("/{action_id}")
 async def get_action(
     action_id: str,
