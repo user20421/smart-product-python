@@ -9,6 +9,7 @@ Smart Product System 的独立 Python 智能体服务基础项目，使用 FastA
 - 单节点 `StateGraph`，支持普通模型问答和结构化商品意图输出。
 - Java `ai-service` 通过 `agent-service` 服务名调用 Python。
 - Python 官方 MCP 客户端通过 SSE 发现并调用 Java `agentEcho` Tool。
+- `ops-inspection` 支持库存、售后和搜索只读巡检，以及最近报告与部分失败降级。
 - 模型异常、额度耗尽和限流的明确 HTTP 降级响应。
 
 默认监听 `127.0.0.1:8090`，Nacos 服务名为 `agent-service`。
@@ -33,7 +34,9 @@ app/
 ├─ main.py          # FastAPI 接口、内部鉴权与模型异常降级
 ├─ agent.py         # ChatOpenAI 与单节点 StateGraph
 ├─ config.py        # 环境变量配置
-└─ discovery.py     # Nacos 注册、心跳和注销
+├─ security.py      # 内部凭证与管理员身份校验
+├─ discovery.py     # Nacos 注册、心跳和注销
+└─ ops_inspection/  # 巡检 MCP 客户端、报告生成、状态降级与最近报告
 .env.example        # 非敏感配置示例
 requirements.txt   # 主要直接依赖
 requirements.lock  # 完整锁定依赖
@@ -178,6 +181,36 @@ conda run -n smart-product-python python scripts/mcp_echo_client.py
 `JAVA_MCP_SSE_URL` 可覆盖服务地址，`MCP_ECHO_MESSAGE` 可修改测试消息。新版 Python SDK 使用 `result.structured_content` 读取结构化返回值。
 
 MCP Server 默认关闭，仅在实验启动时通过 `MCP_SERVER_ENABLED=true` 开启。当前端点只用于回环地址实验，生产启用需要鉴权和访问保护。
+
+## 运营巡检助手 MVP
+
+当前只读版本包含三类真实业务检查：
+
+- `inventoryRisks`：按 `availableQty` 和近 7 天 `DEDUCT`、`OUTBOUND` 的绝对消耗量计算可售天数，最多返回 5 条风险记录。
+- `afterSaleBacklog`：返回待审核数量、超阈值数量、最长等待小时数和最老的 5 条申请。
+- `searchConsistency`：对比 MySQL 上架商品与 ES 文档数量，并返回待发布 Outbox 数量。
+
+调用链：
+
+```text
+管理员浏览器
+→ Gateway 管理员认证与 inspection 权限
+→ Java ai-service /api/admin/inspections
+→ Python /api/agent/inspections
+→ 带 X-Internal-Token 和 X-Admin-Id 的 MCP 调用
+→ 各业务服务只读接口
+```
+
+接口：
+
+- `POST /api/admin/inspections/run`：执行一次巡检并保存最近报告。
+- `GET /api/admin/inspections/latest`：读取最近报告，没有报告时返回 `data=null`。
+
+Python 使用 `GET /latest` 对应的内部路径 `/api/agent/inspections/latest`，管理员 ID 由 Java 传递。原始管理员 token 不进入 Python、MCP 或日志。
+
+报告包含 `SUCCESS`、`PARTIAL`、`FAILED` 三种执行状态，以及 `NONE`、`INFO`、`WARNING`、`CRITICAL` 风险级别。每个数据源独立返回成功或失败，单项失败不会拖垮整份报告。风险等级由固定规则决定，模型不参与计算。
+
+最近报告保存到 Redis，默认保留 24 小时，Redis 不可用时使用当前进程内兜底。实际管理员巡检和普通会员拒绝访问已验证；Java 集成契约测试为 `AgentInspectionClientIntegrationTest`。
 
 ## 当前边界
 

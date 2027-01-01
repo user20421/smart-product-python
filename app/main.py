@@ -1,9 +1,8 @@
-import hmac
 import logging
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,6 +10,8 @@ from app import __version__
 from app.agent import AgentInvocationError, get_agent_graph
 from app.config import get_settings
 from app.discovery import NacosDiscovery
+from app.ops_inspection.api import router as inspection_router
+from app.security import verify_internal_token
 
 logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -34,6 +35,7 @@ app = FastAPI(
     version=__version__,
     lifespan=lifespan,
 )
+app.include_router(inspection_router)
 
 
 class MessageRequest(BaseModel):
@@ -85,12 +87,6 @@ def chat(request: ChatRequest, x_internal_token: str = Header(default="")):
     except Exception as error:
         logger.warning("Model invocation failed: %s", type(error).__name__)
         return model_error(error, None)
-
-
-def verify_internal_token(supplied_token: str) -> None:
-    expected = settings.internal_service_token
-    if not expected or not supplied_token or not hmac.compare_digest(expected, supplied_token):
-        raise HTTPException(status_code=401, detail="内部服务身份验证失败")
 
 
 def model_error(error: Exception, fallback_detail: str | None) -> JSONResponse:

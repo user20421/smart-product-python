@@ -26,6 +26,13 @@ class Settings(BaseSettings):
 
     internal_service_token: str = "SmartProductInternalLocalSecret2026!ChangeMe"
 
+    redis_host: str = "localhost"
+    redis_port: int = 6379
+    redis_password: str = "Redis@123456"
+    redis_database: int = 0
+    java_mcp_sse_url: str = "http://127.0.0.1:8088/mcp/sse"
+    inspection_report_ttl_seconds: int = 86400
+
     aliyun_api_key: str = ""
     openai_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     openai_model: str = "qwen4-max"
