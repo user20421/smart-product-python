@@ -81,6 +81,7 @@ conda run -n smart-product-python python -m uvicorn app.main:app --host 127.0.0.
 - `APP_NAME`、`APP_HOST`、`APP_PORT`、`APP_VERSION`
 - `NACOS_SERVER_ADDR`、`NACOS_NAMESPACE`、`NACOS_GROUP`
 - `NACOS_USERNAME`、`NACOS_PASSWORD`、`NACOS_DISCOVERY_ENABLED`
+- `NACOS_CONFIG_ENABLED`、`NACOS_CONFIG_REQUIRED`、`NACOS_CONFIG_DATA_ID`、`NACOS_CONFIG_TIMEOUT_SECONDS`
 - `NACOS_DISCOVERY_IP`：向 Nacos 广告的可访问地址；本地默认回退到 `APP_HOST`，容器设为 `agent-service`
 - `INTERNAL_SERVICE_TOKEN`：必须与 Java 内部服务凭证一致
 - `REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`、`REDIS_DATABASE`
@@ -91,6 +92,10 @@ conda run -n smart-product-python python -m uvicorn app.main:app --host 127.0.0.
 - `ALIYUN_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`；后端 Compose 使用独立的 `AGENT_OPENAI_BASE_URL` 注入 Python 地址，避免与 Java 地址格式混用
 
 默认模型为 `qwen4-max`，温度 0、非思考模式。单次模型调用超时 30 秒，不自动重试，避免重复消耗额度。
+
+启动时会读取 Nacos 中 `agent-service.yaml` 的非敏感白名单配置，包括模型、超时、预览期限和调度参数。优先级为：**进程环境变量 > Nacos > 本地 `.env` > 默认值**。本地读取失败会使用本地配置；生产通过 `NACOS_CONFIG_REQUIRED=true` 强制读取成功。当前配置在启动时固定，修改 Nacos 后重启 Python 实例，不默认提供动态监听。密钥、内部凭证和基础设施地址不从 Nacos 下发。
+
+Nacos 开启鉴权时，客户端通过 `/nacos/v3/auth/user/login` 获取并缓存访问令牌，配置读取、实例注册、心跳和注销共用该鉴权方式，日志不输出凭证或令牌。
 
 ## 审核调用链
 

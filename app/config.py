@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     nacos_discovery_enabled: bool = True
     nacos_discovery_ip: str = ""
     nacos_heartbeat_seconds: float = 5.0
+    nacos_config_enabled: bool = True
+    nacos_config_required: bool = False
+    nacos_config_data_id: str = "agent-service.yaml"
+    nacos_config_timeout_seconds: float = 4.0
 
     internal_service_token: str = "SmartProductInternalLocalSecret2026!ChangeMe"
 
@@ -51,4 +55,5 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    from app.nacos_config import load_settings
+    return load_settings()

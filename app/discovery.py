@@ -5,6 +5,7 @@ import time
 import httpx
 
 from app.config import Settings
+from app.nacos_auth import NacosAuth
 
 logger = logging.getLogger("smart_product_python.discovery")
 
@@ -12,6 +13,7 @@ logger = logging.getLogger("smart_product_python.discovery")
 class NacosDiscovery:
     def __init__(self, settings: Settings):
         self.settings = settings
+        self._auth = NacosAuth(settings)
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._registered = False
@@ -94,11 +96,7 @@ class NacosDiscovery:
         return params
 
     def _auth_params(self) -> dict:
-        params = {}
-        if self.settings.nacos_username:
-            params["username"] = self.settings.nacos_username
-            params["password"] = self.settings.nacos_password
-        return params
+        return self._auth.params()
 
     def _beat_payload(self) -> str:
         import json
