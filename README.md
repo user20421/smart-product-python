@@ -45,7 +45,8 @@ app/
    ├─ models.py          # 审核与评审数据契约
    ├─ service.py         # 决策、确认、取消、执行和只读复核
    ├─ scheduler.py       # 自动预审/全量审核的分批调度、限额与停止
-   └─ store.py           # Redis 状态、CAS、互斥、每日限额与中断扫描
+   ├─ store.py           # Redis 状态、CAS、互斥、每日限额与中断扫描
+   └─ usage.py           # 模型调用、失败及输入/输出 Token 的每日统计
 scripts/
 ├─ after_sale_assistant_smoke.py  # 真实业务与模型验收
 └─ mcp_echo_client.py             # Java MCP Tool 连通性实验
@@ -120,6 +121,8 @@ conda run -n smart-product-python python -m uvicorn app.main:app --host 127.0.0.
 `PREVIEW` 和 `ALL_AUTO` 共用后台调度器，默认每 30 秒领取最多 2 笔、每日最多 100 笔。Java 待审查询通过自动模式审计排除已处理申请，Redis 原子状态防止多实例同时分析同一申请；切换到 `ALL_AUTO` 时，有效预审结果可复用并直接进入 Java 执行复核。切换为 `SINGLE_AUTO` 或 `DISABLED` 后不再领取新任务，已发起执行仍按只读复核处理。
 
 模型 `riskFlags` 只能输出白名单中的固定代码，不能附带自由技术表达式；前端映射为中文，原始代码保留在折叠技术详情和审计中。
+
+模型调用通过 LangChain 回调采集次数、失败次数和输入/输出 Token，按中国业务日期保存到 Redis，默认保留 48 小时。统计写入失败不影响审核。管理端状态接口同时返回 Java/MySQL 的今日审核结果、Python 调度运行状态及 Redis 任务和模型用量。
 
 ## 接口验证
 

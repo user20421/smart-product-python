@@ -1,8 +1,9 @@
 import asyncio
 import logging
+from functools import lru_cache
 
-from app.after_sales.service import AfterSaleAssistantService
-from app.config import Settings
+from app.after_sales.service import AfterSaleAssistantService, get_after_sale_service
+from app.config import Settings, get_settings
 from app.mcp_client import McpToolClient
 
 logger = logging.getLogger("smart_product_python.after_sales.scheduler")
@@ -16,6 +17,9 @@ class AfterSaleAutoScheduler:
         self.client = McpToolClient(settings, settings.after_sale_auto_admin_id)
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task | None = None
+
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
 
     def start(self) -> None:
         if not self.settings.after_sale_auto_scheduler_enabled or self._task:
@@ -74,3 +78,9 @@ class AfterSaleAutoScheduler:
                 )
             except TimeoutError:
                 pass
+
+
+@lru_cache
+def get_after_sale_scheduler() -> AfterSaleAutoScheduler:
+    settings = get_settings()
+    return AfterSaleAutoScheduler(settings, get_after_sale_service())

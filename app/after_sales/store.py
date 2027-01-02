@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timezone
 from typing import Awaitable, TypeVar
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from redis.asyncio.retry import Retry
@@ -163,7 +164,7 @@ class AfterSaleReviewStore:
         return int(value or 0)
 
     def daily_auto_key(self) -> str:
-        return f"after-sale:assistant:auto-daily:{datetime.now(timezone.utc).date()}"
+        return f"after-sale:assistant:auto-daily:{datetime.now(ZoneInfo('Asia/Shanghai')).date()}"
 
     def key(self, review_id: str) -> str:
         return f"after-sale:assistant:review:{review_id}"

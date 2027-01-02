@@ -103,6 +103,9 @@ class SmokeFixture:
             f"VALUES ({self.flow_id},{quote('FLOW-DEDUCT-' + self.suffix)},{quote(self.order_no)},{warehouse_id},{sku_id},'ORDER','DEDUCT',-1,{self.original_stock + 1},{self.original_stock},{self.member_id},{quote(self.order_no)},NOW(6));"
         ))
 
+    def make_oldest(self) -> None:
+        sql("smart_product_order", f"UPDATE after_sale SET created_at='2000-01-01 00:00:00' WHERE id={self.after_sale_id};")
+
     def review(self, admin_token: str) -> dict[str, Any]:
         body = call("POST", f"/api/admin/after-sales/assistant/{self.after_sale_id}/review", admin_token)
         assert body["code"] == "SUCCESS", body
@@ -309,9 +312,91 @@ def run_preview_to_all(admin_token: str) -> None:
         fixture.cleanup()
 
 
+OFFLINE_SCHEDULER_CODE = r'''
+import asyncio
+from app.after_sales.models import AfterSaleAnalysis, AfterSaleCritic
+from app.after_sales.scheduler import AfterSaleAutoScheduler
+from app.after_sales.service import AfterSaleAssistantService
+from app.after_sales.store import AfterSaleReviewStore
+from app.config import get_settings
+
+class OfflineModel:
+    async def initial(self, context, previous=None, issues=None):
+        return AfterSaleAnalysis(reasonCategory='NO_LONGER_NEEDED', consistency='CONSISTENT', clarity='CLEAR', riskFlags=[], suggestedDecision='APPROVE', summary='固定离线初审结果', evidenceRefs=['items'])
+    async def evaluate(self, context, analysis):
+        return AfterSaleCritic(verdict='PASS', issues=[], summaryQuality='GOOD', rationale='固定离线评审结果')
+
+async def main():
+    settings = get_settings().model_copy(update={'after_sale_auto_batch_size': 1})
+    service = AfterSaleAssistantService(settings, AfterSaleReviewStore(settings), OfflineModel())
+    print(await AfterSaleAutoScheduler(settings, service).run_once())
+
+asyncio.run(main())
+'''
+
+
+def scheduler_quota() -> int:
+    async def action():
+        store = AfterSaleReviewStore(get_settings())
+        try:
+            return await store.auto_slots_used()
+        finally:
+            await store.client.aclose()
+    return asyncio.run(action())
+
+
+def scheduler_review_id(after_sale_id: int) -> str | None:
+    async def action():
+        store = AfterSaleReviewStore(get_settings())
+        try:
+            return await store.client.get(store.sale_key(after_sale_id))
+        finally:
+            await store.client.aclose()
+    return asyncio.run(action())
+
+
+def restore_scheduler_quota(quota_before: int) -> None:
+    async def action():
+        store = AfterSaleReviewStore(get_settings())
+        try:
+            current = await store.auto_slots_used()
+            if current > quota_before:
+                await store.client.decrby(store.daily_auto_key(), current - quota_before)
+        finally:
+            await store.client.aclose()
+    asyncio.run(action())
+
+
+def run_scheduler_offline(admin_token: str) -> None:
+    original = settings(admin_token)["mode"]
+    fixture = SmokeFixture()
+    quota_before = scheduler_quota()
+    try:
+        set_mode(admin_token, "PREVIEW")
+        fixture.create()
+        fixture.make_oldest()
+        result = subprocess.check_output([
+            "docker", "exec", "smart-product-agent-service", "python", "-c", OFFLINE_SCHEDULER_CODE,
+        ], encoding="utf-8", errors="replace", timeout=60).strip()
+        assert result == "PROCESSED:1", result
+        fixture.review_id = scheduler_review_id(fixture.after_sale_id)
+        assert fixture.review_id
+        review = call("GET", f"/api/admin/after-sales/assistant/reviews/{fixture.review_id}", admin_token)["data"]
+        assert review["status"] == "WAITING_ADMIN" and review["mode"] == "PREVIEW", review
+        assert not review["attempted"] and fixture.stock() == fixture.original_stock
+        print("PASS real scheduler, MCP, MySQL and Redis with offline model")
+    finally:
+        if original != "PREVIEW":
+            set_mode(admin_token, original)
+        if not fixture.review_id:
+            fixture.review_id = scheduler_review_id(fixture.after_sale_id)
+        fixture.cleanup()
+        restore_scheduler_quota(quota_before)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="智能售后助手真实验收，自动创建并清理隔离业务数据")
-    parser.add_argument("scenario", choices=["review-only", "auto-approve", "auto-reject", "high-amount", "evidence", "disabled", "preview-to-all", "all"])
+    parser.add_argument("scenario", choices=["review-only", "auto-approve", "auto-reject", "high-amount", "evidence", "disabled", "preview-to-all", "scheduler-offline", "all"])
     args = parser.parse_args()
     admin_token = admin_login()
     try:
@@ -329,6 +414,8 @@ def main() -> None:
             run_disabled(admin_token)
         if args.scenario == "preview-to-all":
             run_preview_to_all(admin_token)
+        if args.scenario in {"scheduler-offline", "all"}:
+            run_scheduler_offline(admin_token)
     finally:
         try:
             call("POST", "/api/auth/logout", admin_token)

@@ -8,6 +8,7 @@ from langchain_openai import ChatOpenAI
 
 from app.agent import AgentInvocationError
 from app.after_sales.models import ALLOWED_RISK_FLAGS, AfterSaleAnalysis, AfterSaleCritic
+from app.after_sales.usage import AfterSaleUsageStore, ModelUsageCollector, get_after_sale_usage_store
 from app.config import Settings
 
 ALLOWED_EVIDENCE = {
@@ -20,8 +21,9 @@ ALLOWED_EVIDENCE = {
 
 class AfterSaleModelService:
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, usage_store: AfterSaleUsageStore | None = None):
         self.settings = settings
+        self.usage_store = usage_store or get_after_sale_usage_store()
         self._model: ChatOpenAI | None = None
 
     async def initial(self, context: dict[str, Any], previous: dict[str, Any] | None = None, issues: list[str] | None = None) -> AfterSaleAnalysis:
@@ -43,7 +45,7 @@ class AfterSaleModelService:
             payload["previousDraft"] = previous
             payload["reviewIssues"] = issues or []
             prompt += "请根据评审意见修改上一稿，解决全部问题。"
-        result = await self.model().with_structured_output(AfterSaleAnalysis).ainvoke([
+        result = await self.invoke(AfterSaleAnalysis, [
             SystemMessage(content=prompt),
             HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
         ])
@@ -60,11 +62,24 @@ class AfterSaleModelService:
             "policyRecommendation 是 Java 规则结果，不是需要评审的风险项。"
             "riskFlags 只允许包含这些固定代码：" + ", ".join(sorted(ALLOWED_RISK_FLAGS)) + "；不接受附加字段名、解释或数字。"
         )
-        result = await self.model().with_structured_output(AfterSaleCritic).ainvoke([
+        result = await self.invoke(AfterSaleCritic, [
             SystemMessage(content=prompt),
             HumanMessage(content=json.dumps({"context": context, "draft": analysis.model_dump()}, ensure_ascii=False)),
         ])
         return result if isinstance(result, AfterSaleCritic) else AfterSaleCritic.model_validate(result)
+
+    async def invoke(self, output_type: Any, messages: list[Any]) -> Any:
+        usage = ModelUsageCollector()
+        try:
+            result = await self.model().with_structured_output(output_type).ainvoke(
+                messages,
+                config={"callbacks": [usage]},
+            )
+        except Exception:
+            await self.usage_store.record(usage, True)
+            raise
+        await self.usage_store.record(usage, False)
+        return result
 
     def validate_analysis(self, analysis: AfterSaleAnalysis, context: dict[str, Any]) -> None:
         if any(ref not in ALLOWED_EVIDENCE for ref in analysis.evidenceRefs):
