@@ -16,6 +16,7 @@ class NacosDiscovery:
         self._thread: threading.Thread | None = None
         self._registered = False
         self._last_warning = 0.0
+        self._discovery_ip = settings.nacos_discovery_ip or settings.app_host
 
     def start(self) -> None:
         if not self.settings.nacos_discovery_enabled:
@@ -57,7 +58,7 @@ class NacosDiscovery:
             logger.info(
                 "Registered %s at %s:%s",
                 self.settings.app_name,
-                self.settings.app_host,
+                self._discovery_ip,
                 self.settings.app_port,
             )
         self._registered = True
@@ -65,7 +66,7 @@ class NacosDiscovery:
     def _heartbeat(self) -> None:
         params = {
             "serviceName": self.settings.app_name,
-            "ip": self.settings.app_host,
+            "ip": self._discovery_ip,
             "port": self.settings.app_port,
             "beat": self._beat_payload(),
             **self._namespace_params(),
@@ -76,7 +77,7 @@ class NacosDiscovery:
     def _instance_params(self) -> dict:
         return {
             "serviceName": self.settings.app_name,
-            "ip": self.settings.app_host,
+            "ip": self._discovery_ip,
             "port": self.settings.app_port,
             "weight": 1.0,
             "healthy": True,
@@ -105,7 +106,7 @@ class NacosDiscovery:
         return json.dumps(
             {
                 "serviceName": self.settings.app_name,
-                "ip": self.settings.app_host,
+                "ip": self._discovery_ip,
                 "port": self.settings.app_port,
                 "weight": 1.0,
             },

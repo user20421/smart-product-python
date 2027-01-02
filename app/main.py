@@ -7,14 +7,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import __version__
+from app.after_sales.api import router as after_sale_router
+from app.after_sales.service import get_after_sale_service
 from app.agent import AgentInvocationError, get_agent_graph
 from app.config import get_settings
 from app.discovery import NacosDiscovery
-from app.ops_inspection.action_api import router as inspection_action_router
-from app.ops_inspection.actions import get_action_service
-from app.ops_inspection.api import router as inspection_router
-from app.ops_inspection.scheduler import InspectionScheduler
-from app.ops_inspection.service import get_inspection_service
 from app.security import verify_internal_token
 
 logging.basicConfig(level=logging.INFO)
@@ -23,22 +20,19 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("smart_product_python")
 settings = get_settings()
 discovery = NacosDiscovery(settings)
-inspection_scheduler = InspectionScheduler(settings, get_inspection_service())
-inspection_action_service = get_action_service()
+after_sale_service = get_after_sale_service()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     discovery.start()
     try:
-        await inspection_action_service.recover_interrupted()
+        await after_sale_service.recover_interrupted()
     except Exception as error:
-        logger.warning("Inspection action recovery is unavailable: %s", type(error).__name__)
-    inspection_scheduler.start()
+        logger.warning("After-sale assistant recovery is unavailable: %s", type(error).__name__)
     try:
         yield
     finally:
-        await inspection_scheduler.stop()
         discovery.stop()
 
 
@@ -47,8 +41,7 @@ app = FastAPI(
     version=__version__,
     lifespan=lifespan,
 )
-app.include_router(inspection_router)
-app.include_router(inspection_action_router)
+app.include_router(after_sale_router)
 
 
 class MessageRequest(BaseModel):

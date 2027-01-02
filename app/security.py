@@ -13,5 +13,5 @@ def verify_internal_token(supplied_token: str) -> None:
 
 def require_admin_id(admin_id: int | None) -> int:
     if admin_id is None or admin_id <= 0:
-        raise HTTPException(status_code=403, detail="仅管理员可以执行运营巡检")
+        raise HTTPException(status_code=403, detail="仅管理员可以使用智能售后助手")
     return admin_id
