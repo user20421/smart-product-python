@@ -9,7 +9,7 @@ Smart Product System 的独立 Python 智能体服务，使用 FastAPI、LangCha
 - 初审模型理解用户退款理由、提取疑点并生成简短总结。
 - 评审模型检查初审依据、逻辑和总结质量，最多要求三轮修订。
 - 明确违规可拒绝；金额不超过配置上限且满足全部低风险规则时才可能成为自动通过候选；其余转人工。
-- 默认只预审，管理员在页面确认同意或拒绝；`AUTO` 模式允许低风险申请自动处理；`DISABLED` 不调用模型。
+- `PREVIEW` 自动分批预审但不执行；`SINGLE_AUTO` 由管理员逐笔触发并自动处理；`ALL_AUTO` 后台持续处理；`DISABLED` 不调用模型。默认停用。
 - Python 官方 MCP 客户端通过 SSE 调用 Java 工具，获取业务事实、执行审批、只读对账及追加审计。
 - Redis 保存审核预览和原子状态；MySQL 保存不可变审核时间线。
 - Nacos 启动注册、定时心跳、失败重试和关闭注销。
@@ -44,7 +44,8 @@ app/
    ├─ model.py           # 真实模型调用、结构化输出和证据校验
    ├─ models.py          # 审核与评审数据契约
    ├─ service.py         # 决策、确认、取消、执行和只读复核
-   └─ store.py           # Redis 状态、CAS、互斥与中断扫描
+   ├─ scheduler.py       # 自动预审/全量审核的分批调度、限额与停止
+   └─ store.py           # Redis 状态、CAS、互斥、每日限额与中断扫描
 scripts/
 ├─ after_sale_assistant_smoke.py  # 真实业务与模型验收
 └─ mcp_echo_client.py             # Java MCP Tool 连通性实验
@@ -84,6 +85,8 @@ conda run -n smart-product-python python -m uvicorn app.main:app --host 127.0.0.
 - `REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`、`REDIS_DATABASE`
 - `JAVA_MCP_SSE_URL`、`MCP_TOOL_TIMEOUT_SECONDS`、`MCP_AFTER_SALE_WRITE_TIMEOUT_SECONDS`
 - `AFTER_SALE_REVIEW_TTL_SECONDS`、`AFTER_SALE_EXECUTION_TIMEOUT_SECONDS`
+- `AFTER_SALE_AUTO_SCHEDULER_ENABLED`、`AFTER_SALE_AUTO_ADMIN_ID`
+- `AFTER_SALE_AUTO_INTERVAL_SECONDS`、`AFTER_SALE_AUTO_BATCH_SIZE`、`AFTER_SALE_AUTO_DAILY_LIMIT`
 - `ALIYUN_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`；后端 Compose 使用独立的 `AGENT_OPENAI_BASE_URL` 注入 Python 地址，避免与 Java 地址格式混用
 
 默认模型为 `qwen4-max`，温度 0、非思考模式。单次模型调用超时 30 秒，不自动重试，避免重复消耗额度。
@@ -113,6 +116,10 @@ conda run -n smart-product-python python -m uvicorn app.main:app --host 127.0.0.
 7. 执行异常先只读对账，不自动重放写操作；结果未知时由管理员刷新或交由现有售后恢复任务处理。
 
 审核预览默认保留 30 分钟。重复审核和确认使用 Redis 原子状态与互斥控制；Redis 故障时明确失败，不使用进程内状态替代。每次状态变化通过 MCP 追加到订单库 `after_sale_review_audit`，便于事后追踪和补偿。
+
+`PREVIEW` 和 `ALL_AUTO` 共用后台调度器，默认每 30 秒领取最多 2 笔、每日最多 100 笔。Java 待审查询通过自动模式审计排除已处理申请，Redis 原子状态防止多实例同时分析同一申请；切换到 `ALL_AUTO` 时，有效预审结果可复用并直接进入 Java 执行复核。切换为 `SINGLE_AUTO` 或 `DISABLED` 后不再领取新任务，已发起执行仍按只读复核处理。
+
+模型 `riskFlags` 只能输出白名单中的固定代码，不能附带自由技术表达式；前端映射为中文，原始代码保留在折叠技术详情和审计中。
 
 ## 接口验证
 
@@ -145,7 +152,7 @@ AGENT_SMOKE_ENABLED=true ./mvnw -pl ai-service -am \
 conda run --no-capture-output -n smart-product-python python scripts/after_sale_assistant_smoke.py all
 ```
 
-也可选择 `review-only`、`auto-approve`、`auto-reject`、`high-amount`、`evidence` 或 `disabled`。脚本会真实调用模型和完整管理链路，覆盖预审后人工同意、自动通过、自动拒绝、高额转人工、证据不足和停用模式；使用隔离测试数据，结束后恢复库存并清理订单、审计和 Redis 状态。运行前确保模型额度可用。
+也可选择 `review-only`、`auto-approve`、`auto-reject`、`high-amount`、`evidence`、`disabled` 或 `preview-to-all`；最后一种验证复用预审结果且审核 ID、创建时间保持不变。脚本会真实调用模型和完整管理链路，覆盖预审后人工同意、自动通过、自动拒绝、高额转人工、证据不足和停用模式；使用隔离测试数据，结束后恢复库存并清理订单、审计和 Redis 状态。运行前确保模型额度可用。
 
 ## Java MCP Tool 实验
 

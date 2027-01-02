@@ -7,7 +7,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
 from app.agent import AgentInvocationError
-from app.after_sales.models import AfterSaleAnalysis, AfterSaleCritic
+from app.after_sales.models import ALLOWED_RISK_FLAGS, AfterSaleAnalysis, AfterSaleCritic
 from app.config import Settings
 
 ALLOWED_EVIDENCE = {
@@ -31,6 +31,7 @@ class AfterSaleModelService:
             "不能修改金额，不能虚构证据，不能声称已退款。质量、少发、错发、损坏等需要证据的情况建议 MANUAL。"
             "只有低风险且事实完整的无理由申请才建议 APPROVE；明确违反规则才建议 REJECT。"
             "证据引用只能使用：" + ", ".join(sorted(ALLOWED_EVIDENCE)) + "。"
+            "riskFlags 只能从这个列表选择，不得附加解释、字段值或数字：" + ", ".join(sorted(ALLOWED_RISK_FLAGS)) + "。"
             "小总结中的数字必须来自资料，不得添加资料外数字。"
             "remainingQuantity 表示扣除本次申请后的剩余数量，退完时为 0 是正常结果，不是冲突。"
             "orderStatus=COMPLETED 已表示确认收货，不要仅因 receivedAt 为空而质疑 Java 已确认的状态。"
@@ -57,6 +58,7 @@ class AfterSaleModelService:
             "只有内容完整且依据充分才返回 PASS。不要给出新的退款金额或执行结论。"
             "扣除本次申请后的 remainingQuantity=0 属于正常退完，COMPLETED 已代表确认收货，不要因此打回。"
             "policyRecommendation 是 Java 规则结果，不是需要评审的风险项。"
+            "riskFlags 只允许包含这些固定代码：" + ", ".join(sorted(ALLOWED_RISK_FLAGS)) + "；不接受附加字段名、解释或数字。"
         )
         result = await self.model().with_structured_output(AfterSaleCritic).ainvoke([
             SystemMessage(content=prompt),

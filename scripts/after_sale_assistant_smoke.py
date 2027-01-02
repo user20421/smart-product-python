@@ -33,7 +33,7 @@ def sql(database: str, statement: str) -> str:
     result = subprocess.check_output(
         [
             "docker", "exec", "smart-product-mysql", "mysql", "-uroot",
-            f"-p{MYSQL_ROOT_PASSWORD}", "-N", "-B", database, "-e", statement,
+            f"-p{MYSQL_ROOT_PASSWORD}", "--default-character-set=utf8mb4", "-N", "-B", database, "-e", statement,
         ],
         encoding="utf-8",
         errors="replace",
@@ -196,9 +196,11 @@ def set_mode(admin_token: str, mode: str) -> None:
 
 
 def run_review_only(admin_token: str) -> None:
+    original = settings(admin_token)["mode"]
     fixture = SmokeFixture()
-    fixture.create()
     try:
+        set_mode(admin_token, "PREVIEW")
+        fixture.create()
         review = fixture.review(admin_token)
         assert review["status"] == "WAITING_ADMIN" and review["decision"] == "APPROVE", review
         result = fixture.confirm(admin_token, "APPROVE")
@@ -209,6 +211,8 @@ def run_review_only(admin_token: str) -> None:
         assert "WAITING_ADMIN" in statuses and "EXECUTING" in statuses and "SUCCEEDED" in statuses, statuses
         print("PASS review-only approval and audit")
     finally:
+        if original != "PREVIEW":
+            set_mode(admin_token, original)
         fixture.cleanup()
 
 
@@ -216,7 +220,7 @@ def run_auto_approve(admin_token: str) -> None:
     original = settings(admin_token)["mode"]
     fixture = SmokeFixture()
     try:
-        set_mode(admin_token, "AUTO")
+        set_mode(admin_token, "ALL_AUTO")
         fixture.create()
         review = fixture.review(admin_token)
         assert review["status"] == "SUCCEEDED" and review["decision"] == "APPROVE", review
@@ -224,7 +228,7 @@ def run_auto_approve(admin_token: str) -> None:
         assert fixture.stock() == fixture.original_stock + 1
         print("PASS automatic approval")
     finally:
-        if original != "AUTO":
+        if original != "ALL_AUTO":
             set_mode(admin_token, original)
         fixture.cleanup()
 
@@ -233,7 +237,7 @@ def run_auto_reject(admin_token: str) -> None:
     original = settings(admin_token)["mode"]
     fixture = SmokeFixture(invalid_quantity=True)
     try:
-        set_mode(admin_token, "AUTO")
+        set_mode(admin_token, "SINGLE_AUTO")
         fixture.create()
         review = fixture.review(admin_token)
         assert review["status"] == "SUCCEEDED" and review["decision"] == "REJECT", review
@@ -241,7 +245,7 @@ def run_auto_reject(admin_token: str) -> None:
         assert fixture.stock() == fixture.original_stock
         print("PASS automatic rejection")
     finally:
-        if original != "AUTO":
+        if original != "SINGLE_AUTO":
             set_mode(admin_token, original)
         fixture.cleanup()
 
@@ -253,7 +257,7 @@ def run_manual(admin_token: str, high_amount: bool) -> None:
         reason="商品少发了一件，请核实。" if not high_amount else "不想要了，未拆封，符合无理由退货。",
     )
     try:
-        set_mode(admin_token, "AUTO")
+        set_mode(admin_token, "SINGLE_AUTO")
         fixture.create()
         review = fixture.review(admin_token)
         assert review["status"] == "WAITING_ADMIN" and review["decision"] == "MANUAL", review
@@ -263,7 +267,7 @@ def run_manual(admin_token: str, high_amount: bool) -> None:
         assert fixture.stock() == fixture.original_stock
         print("PASS manual routing:", "high amount" if high_amount else "evidence required")
     finally:
-        if original != "AUTO":
+        if original != "SINGLE_AUTO":
             set_mode(admin_token, original)
         fixture.cleanup()
 
@@ -284,9 +288,30 @@ def run_disabled(admin_token: str) -> None:
         fixture.cleanup()
 
 
+def run_preview_to_all(admin_token: str) -> None:
+    original = settings(admin_token)["mode"]
+    fixture = SmokeFixture()
+    try:
+        set_mode(admin_token, "PREVIEW")
+        fixture.create()
+        preview = fixture.review(admin_token)
+        assert preview["status"] == "WAITING_ADMIN" and preview["decision"] == "APPROVE", preview
+        set_mode(admin_token, "ALL_AUTO")
+        result = fixture.review(admin_token)
+        assert result["reviewId"] == preview["reviewId"], result
+        assert result["createdAt"] == preview["createdAt"], result
+        assert result["mode"] == "ALL_AUTO" and result["status"] == "SUCCEEDED", result
+        assert result["result"]["refundStatus"] == "SUCCESS", result
+        print("PASS preview reused by all-auto without another analysis")
+    finally:
+        if original != "ALL_AUTO":
+            set_mode(admin_token, original)
+        fixture.cleanup()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="智能售后助手真实验收，自动创建并清理隔离业务数据")
-    parser.add_argument("scenario", choices=["review-only", "auto-approve", "auto-reject", "high-amount", "evidence", "disabled", "all"])
+    parser.add_argument("scenario", choices=["review-only", "auto-approve", "auto-reject", "high-amount", "evidence", "disabled", "preview-to-all", "all"])
     args = parser.parse_args()
     admin_token = admin_login()
     try:
@@ -302,6 +327,8 @@ def main() -> None:
             run_manual(admin_token, high_amount=False)
         if args.scenario in {"disabled", "all"}:
             run_disabled(admin_token)
+        if args.scenario == "preview-to-all":
+            run_preview_to_all(admin_token)
     finally:
         try:
             call("POST", "/api/auth/logout", admin_token)

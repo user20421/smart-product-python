@@ -28,7 +28,11 @@ class AfterSaleAssistantService:
     async def review(self, admin_id: int, after_sale_id: int) -> AfterSaleReview:
         active = await self.store.for_sale(admin_id, after_sale_id)
         if active:
-            return await self.refresh(admin_id, active.reviewId) if active.status in {"EXECUTING", "UNKNOWN"} else active
+            if active.status in {"EXECUTING", "UNKNOWN"}:
+                return await self.refresh(admin_id, active.reviewId)
+            if active.status == "WAITING_ADMIN" and active.mode == "PREVIEW":
+                return await self.reuse_preview(active)
+            return active
         now = datetime.now(timezone.utc)
         review = AfterSaleReview(
             reviewId=uuid.uuid4().hex,
@@ -36,7 +40,7 @@ class AfterSaleAssistantService:
             afterSaleId=after_sale_id,
             afterSaleNo="",
             afterSaleVersion=0,
-            mode="REVIEW_ONLY",
+            mode="PREVIEW",
             status="ANALYZING",
             decision="NONE",
             summary="正在收集资料并进行智能审核。",
@@ -89,11 +93,40 @@ class AfterSaleAssistantService:
                 return await self.store.get(admin_id, review.reviewId)
             review = saved
             await self.audit(review)
-            if review.mode == "AUTO" and decision in {"APPROVE", "REJECT"}:
+            if review.mode in {"SINGLE_AUTO", "ALL_AUTO"} and decision in {"APPROVE", "REJECT"}:
                 if decision == "REJECT" and not context.get("autoRejectEnabled", False):
                     return review
                 return await self.execute(review, automatic=True)
             return review
+
+    async def reuse_preview(self, review: AfterSaleReview) -> AfterSaleReview:
+        client = self.client_for(review.adminId)
+        context = await client.call_tool("getAfterSaleReviewContext", {"afterSaleId": review.afterSaleId})
+        if context.get("mode") != "ALL_AUTO":
+            return review
+        if context.get("policyRecommendation") == "NO_ACTION":
+            return await self.finish(review, "NO_ACTION", context["rejectReason"], review.summary)
+        decision = self.route(context, review.analysis, review.critic, False)
+        updated = review.model_copy(update={
+            "afterSaleVersion": context["afterSaleVersion"],
+            "mode": "ALL_AUTO",
+            "facts": context,
+            "rules": {
+                "recommendation": context["policyRecommendation"],
+                "reason": context["rejectReason"],
+                "ruleCodes": context["ruleCodes"],
+            },
+            "decision": decision,
+            "message": "已复用智能预审结果，正在按全部自动审核模式处理。",
+        })
+        saved = await self.store.transition(review, "WAITING_ADMIN", updated)
+        if saved is None:
+            return await self.store.get(review.adminId, review.reviewId)
+        review = saved
+        await self.audit(review)
+        if decision in {"APPROVE", "REJECT"} and (decision != "REJECT" or context.get("autoRejectEnabled", False)):
+            return await self.execute(review, automatic=True)
+        return review
 
     async def get(self, admin_id: int, review_id: str) -> AfterSaleReview:
         return await self.refresh(admin_id, review_id)

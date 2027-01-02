@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import __version__
 from app.after_sales.api import router as after_sale_router
+from app.after_sales.scheduler import AfterSaleAutoScheduler
 from app.after_sales.service import get_after_sale_service
 from app.agent import AgentInvocationError, get_agent_graph
 from app.config import get_settings
@@ -21,6 +22,7 @@ logger = logging.getLogger("smart_product_python")
 settings = get_settings()
 discovery = NacosDiscovery(settings)
 after_sale_service = get_after_sale_service()
+after_sale_scheduler = AfterSaleAutoScheduler(settings, after_sale_service)
 
 
 @asynccontextmanager
@@ -30,9 +32,11 @@ async def lifespan(_: FastAPI):
         await after_sale_service.recover_interrupted()
     except Exception as error:
         logger.warning("After-sale assistant recovery is unavailable: %s", type(error).__name__)
+    after_sale_scheduler.start()
     try:
         yield
     finally:
+        await after_sale_scheduler.stop()
         discovery.stop()
 
 

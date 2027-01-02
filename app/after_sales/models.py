@@ -1,6 +1,14 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+ALLOWED_RISK_FLAGS = {
+    "AFTER_SALE_EXPIRED", "HIGH_AMOUNT", "MEMBER_HAS_PRIOR_REJECTION",
+    "MISSING_EVIDENCE", "MISSING_EVIDENCE_FOR_SHORT_SHIPMENT",
+    "REQUESTED_QUANTITY_EXCEEDS_ORDERED", "REFUND_AMOUNT_EXCEEDS_PAYMENT",
+    "REFUND_ITEM_MISMATCH", "OVERLAPPING_PENDING", "REASON_UNCLEAR",
+    "MODEL_UNAVAILABLE", "OTHER_RISK",
+}
 
 
 class AfterSaleAnalysis(BaseModel):
@@ -14,6 +22,13 @@ class AfterSaleAnalysis(BaseModel):
     suggestedDecision: Literal["APPROVE", "REJECT", "MANUAL"]
     summary: str = Field(min_length=1, max_length=200)
     evidenceRefs: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("riskFlags")
+    @classmethod
+    def validate_risk_flags(cls, value: list[str]) -> list[str]:
+        if any(flag not in ALLOWED_RISK_FLAGS for flag in value):
+            raise ValueError("Unknown risk flag")
+        return value
 
 
 class AfterSaleCritic(BaseModel):
@@ -29,7 +44,7 @@ class AfterSaleReview(BaseModel):
     afterSaleId: int
     afterSaleNo: str
     afterSaleVersion: int
-    mode: Literal["REVIEW_ONLY", "AUTO", "DISABLED"]
+    mode: Literal["PREVIEW", "SINGLE_AUTO", "ALL_AUTO", "DISABLED"]
     status: Literal[
         "ANALYZING", "DECIDED", "WAITING_ADMIN", "EXECUTING", "SUCCEEDED",
         "FAILED", "UNKNOWN", "CANCELLED", "EXPIRED", "NO_ACTION",

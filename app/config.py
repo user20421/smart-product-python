@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     app_name: str = "agent-service"
     app_host: str = "127.0.0.1"
     app_port: int = 8090
-    app_version: str = "0.2.0"
+    app_version: str = "0.3.0"
 
     nacos_server_addr: str = "127.0.0.1:8848"
     nacos_namespace: str = ""
@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     mcp_after_sale_write_timeout_seconds: float = 30.0
     after_sale_review_ttl_seconds: int = 1800
     after_sale_execution_timeout_seconds: int = 30
+    after_sale_auto_scheduler_enabled: bool = True
+    after_sale_auto_admin_id: int = 1
+    after_sale_auto_interval_seconds: float = 30.0
+    after_sale_auto_batch_size: int = 2
+    after_sale_auto_daily_limit: int = 100
 
     aliyun_api_key: str = ""
     openai_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"

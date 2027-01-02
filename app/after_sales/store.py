@@ -144,6 +144,27 @@ class AfterSaleReviewStore:
         remaining = (datetime.fromisoformat(review.expiresAt) - datetime.now(timezone.utc)).total_seconds()
         return max(1000, int(remaining * 1000)) + 3600000
 
+    async def try_acquire_auto_slot(self) -> bool:
+        key = self.daily_auto_key()
+
+        async def acquire() -> bool:
+            count = await self.client.incr(key)
+            if count == 1:
+                await self.client.expire(key, 172800)
+            if count > self.settings.after_sale_auto_daily_limit:
+                await self.client.decr(key)
+                return False
+            return True
+
+        return await self.execute(acquire())
+
+    async def auto_slots_used(self) -> int:
+        value = await self.execute(self.client.get(self.daily_auto_key()))
+        return int(value or 0)
+
+    def daily_auto_key(self) -> str:
+        return f"after-sale:assistant:auto-daily:{datetime.now(timezone.utc).date()}"
+
     def key(self, review_id: str) -> str:
         return f"after-sale:assistant:review:{review_id}"
 
